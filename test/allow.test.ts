@@ -7,7 +7,7 @@ afterEach(cleanUp);
 
 describe("allowFor", () => {
   test("scope is the API host and method; known kinds get a plain label", () => {
-    const enabling = { scope: "serviceusage.googleapis.com POST", label: "enabling APIs" };
+    const enabling = { scope: "serviceusage.googleapis.com POST enable", label: "enabling APIs" };
     expect(
       allowFor("POST", "https://serviceusage.googleapis.com/v1/projects/p/services:batchEnable"),
     ).toEqual(enabling);
@@ -18,16 +18,16 @@ describe("allowFor", () => {
       ),
     ).toEqual(enabling);
     expect(allowFor("POST", "https://cloudresourcemanager.googleapis.com/v3/projects")).toEqual({
-      scope: "cloudresourcemanager.googleapis.com POST",
+      scope: "cloudresourcemanager.googleapis.com POST create-project",
       label: "creating projects",
     });
     expect(
       allowFor("POST", "https://dns.googleapis.com/dns/v1/projects/p/managedZones/z/changes"),
-    ).toEqual({ scope: "dns.googleapis.com POST", label: "changing DNS records" });
+    ).toEqual({ scope: "dns.googleapis.com POST change", label: "changing DNS records" });
     for (const method of ["POST", "PATCH", "PUT"]) {
       expect(
         allowFor(method, "https://run.googleapis.com/v2/projects/p/locations/l/services/s"),
-      ).toEqual({ scope: `run.googleapis.com ${method}`, label: "deploying to Cloud Run" });
+      ).toEqual({ scope: `run.googleapis.com ${method} deploy`, label: "deploying to Cloud Run" });
     }
   });
 
@@ -44,6 +44,23 @@ describe("allowFor", () => {
     expect(allowFor("POST", "https://cloudresourcemanager.googleapis.com/v3/folders")?.label).toBe(
       "POST changes in cloudresourcemanager.googleapis.com",
     );
+  });
+
+  test("the scope is no broader than its label", () => {
+    const enable = allowFor(
+      "POST",
+      "https://serviceusage.googleapis.com/v1/projects/p/services/x:enable",
+    );
+    const disable = allowFor(
+      "POST",
+      "https://serviceusage.googleapis.com/v1/projects/p/services/x:disable",
+    );
+    expect(disable?.scope).toBe("serviceusage.googleapis.com POST");
+    expect(disable?.scope).not.toBe(enable?.scope);
+    const create = allowFor("POST", "https://cloudresourcemanager.googleapis.com/v3/projects");
+    const move = allowFor("POST", "https://cloudresourcemanager.googleapis.com/v3/projects/p:move");
+    expect(move?.scope).toBe("cloudresourcemanager.googleapis.com POST");
+    expect(move?.scope).not.toBe(create?.scope);
   });
 
   test("never offered for deletes, IAM, keys, billing, secrets, KMS or a bad URL", () => {
@@ -76,7 +93,7 @@ describe("confirmedSend offers Always allow", () => {
     const { fake } = setup(routes, { features: ["settings", "confirm", "confirm-allow"] });
     await fake.callTool("gcloud_enable_api", { service: "dns" });
     expect(fake.confirms[0]).toMatchObject({
-      allow: { scope: "serviceusage.googleapis.com POST", label: "enabling APIs" },
+      allow: { scope: "serviceusage.googleapis.com POST enable", label: "enabling APIs" },
     });
   });
 

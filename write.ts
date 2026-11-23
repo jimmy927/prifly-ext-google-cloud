@@ -68,25 +68,36 @@ export function allowFor(method: string, url: string): Allow | undefined {
   if (verb === "DELETE" || NEVER_ALLOWED_HOSTS.has(host)) return undefined;
   if (path.includes(":setiampolicy")) return undefined;
   if (path.includes("serviceaccounts") && path.includes("/keys")) return undefined;
-  return { scope: `${host} ${verb}`, label: labelFor(host, verb, path) };
+  const base = `${host} ${verb}`;
+  const kind = knownKind(host, verb, path);
+  return kind === undefined
+    ? { scope: base, label: `${verb} changes in ${host}` }
+    : { scope: `${base} ${kind.name}`, label: kind.label };
 }
 
-function labelFor(host: string, verb: string, path: string): string {
-  // The scope is the whole host and method, so a label only names the kind of
-  // write it was first offered for: other paths on the same scope say it generally.
+/**
+ * A known kind of write: its name goes into the scope, so the scope is never
+ * broader than the label ("enabling APIs" must not allow disabling them).
+ */
+function knownKind(
+  host: string,
+  verb: string,
+  path: string,
+): { name: string; label: string } | undefined {
   if (
     host === "serviceusage.googleapis.com" &&
     verb === "POST" &&
     /:(batchenable|enable)$/.test(path)
   )
-    return "enabling APIs";
+    return { name: "enable", label: "enabling APIs" };
   if (host === "cloudresourcemanager.googleapis.com" && verb === "POST" && /\/projects$/.test(path))
-    return "creating projects";
-  if (host === "dns.googleapis.com" && verb === "POST") return "changing DNS records";
+    return { name: "create-project", label: "creating projects" };
+  if (host === "dns.googleapis.com" && verb === "POST")
+    return { name: "change", label: "changing DNS records" };
   // Cloud Run v2 creates with POST, updates with PATCH (v1 replaces with PUT).
   if (host === "run.googleapis.com" && ["POST", "PATCH", "PUT"].includes(verb))
-    return "deploying to Cloud Run";
-  return `${verb} changes in ${host}`;
+    return { name: "deploy", label: "deploying to Cloud Run" };
+  return undefined;
 }
 
 /** The card's Details block: exactly the request that goes out. */
