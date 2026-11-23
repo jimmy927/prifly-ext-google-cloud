@@ -51,7 +51,7 @@ const NEVER_ALLOWED_HOSTS = new Set([
 
 /**
  * The "Always allow" offer for a write, or undefined when it must always be
- * confirmed. The scope is `<API host> <METHOD>`; the label says in plain words
+ * confirmed. The scope is `<API host> <METHOD>`, plus a kind name ("enable", "deploy") for a known kind of write so it is never broader than its label; the label says in plain words
  * what the reader is allowing. Never offered for DELETE, IAM, IAM policies,
  * service account keys, billing, secrets, KMS or a URL that cannot be parsed.
  */
@@ -64,7 +64,13 @@ export function allowFor(method: string, url: string): Allow | undefined {
   }
   const verb = method.toUpperCase();
   const host = parsed.hostname.toLowerCase();
-  const path = decodeURIComponent(parsed.pathname).toLowerCase();
+  let path: string;
+  try {
+    path = decodeURIComponent(parsed.pathname).toLowerCase();
+  } catch {
+    // A malformed escape: never offered.
+    return undefined;
+  }
   if (verb === "DELETE" || NEVER_ALLOWED_HOSTS.has(host)) return undefined;
   if (path.includes(":setiampolicy")) return undefined;
   if (path.includes("serviceaccounts") && path.includes("/keys")) return undefined;
@@ -92,10 +98,20 @@ function knownKind(
     return { name: "enable", label: "enabling APIs" };
   if (host === "cloudresourcemanager.googleapis.com" && verb === "POST" && /\/projects$/.test(path))
     return { name: "create-project", label: "creating projects" };
-  if (host === "dns.googleapis.com" && verb === "POST")
+  if (
+    host === "dns.googleapis.com" &&
+    verb === "POST" &&
+    /\/managedzones\/[^/]+\/changes$/.test(path)
+  )
     return { name: "change", label: "changing DNS records" };
-  // Cloud Run v2 creates with POST, updates with PATCH (v1 replaces with PUT).
-  if (host === "run.googleapis.com" && ["POST", "PATCH", "PUT"].includes(verb))
+  // Cloud Run services only: v2 creates with POST and updates with PATCH, v1 (Knative) replaces with PUT.
+  if (
+    host === "run.googleapis.com" &&
+    ["POST", "PATCH", "PUT"].includes(verb) &&
+    /^\/(v2\/projects\/[^/]+\/locations\/[^/]+|apis\/serving\.knative\.dev\/v1\/namespaces\/[^/]+)\/services(\/[^/:]+)?$/.test(
+      path,
+    )
+  )
     return { name: "deploy", label: "deploying to Cloud Run" };
   return undefined;
 }
