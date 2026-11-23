@@ -5,8 +5,14 @@
  * Confirm. The card reads top down: one plain sentence (`summary`), what is
  * being changed in plain text (`content`), and only under a closed "Details"
  * toggle the request itself (`details`: method, URL, JSON body).
+ *
+ * For safe kinds of writes the card also offers "Always allow" (`allow`, see
+ * `allowFor`): once the reader clicks it, later writes of the same kind in the
+ * session run with no card. Only offered when the host lists "confirm-allow"
+ * in `api.features`; deletes, IAM, keys, billing, secrets and KMS never offer it.
  */
 
+import type { ConfirmSpec } from "@prifly/extension-api";
 import { type GoogleCall, gsend, type Method, type Result, type Sent } from "./google";
 import type { Ready } from "./tools-common";
 
@@ -29,6 +35,60 @@ export type Write = {
   content?: string;
 };
 
+/**
+ * `ConfirmSpec.allow` is in prifly's contract but not yet in the pinned
+ * @prifly/extension-api (v0.7.0): widened here until the dependency has it.
+ */
+export type Allow = { scope: string; label: string };
+type AllowableConfirmSpec = ConfirmSpec & { allow?: Allow };
+
+const NEVER_ALLOWED_HOSTS = new Set([
+  "iam.googleapis.com",
+  "cloudbilling.googleapis.com",
+  "secretmanager.googleapis.com",
+  "cloudkms.googleapis.com",
+]);
+
+/**
+ * The "Always allow" offer for a write, or undefined when it must always be
+ * confirmed. The scope is `<API host> <METHOD>`; the label says in plain words
+ * what the reader is allowing. Never offered for DELETE, IAM, IAM policies,
+ * service account keys, billing, secrets, KMS or a URL that cannot be parsed.
+ */
+export function allowFor(method: string, url: string): Allow | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return undefined;
+  }
+  const verb = method.toUpperCase();
+  const host = parsed.hostname.toLowerCase();
+  const path = decodeURIComponent(parsed.pathname).toLowerCase();
+  if (verb === "DELETE" || NEVER_ALLOWED_HOSTS.has(host)) return undefined;
+  if (path.includes(":setiampolicy")) return undefined;
+  if (path.includes("serviceaccounts") && path.includes("/keys")) return undefined;
+  return { scope: `${host} ${verb}`, label: labelFor(host, verb, path) };
+}
+
+function labelFor(host: string, verb: string, path: string): string {
+  // The scope is the whole host and method, so a label only names the kind of
+  // write it was first offered for: other paths on the same scope say it generally.
+  if (
+    host === "serviceusage.googleapis.com" &&
+    verb === "POST" &&
+    /:(batchenable|enable)$/.test(path)
+  )
+    return "enabling APIs";
+  if (host === "cloudresourcemanager.googleapis.com" && verb === "POST" && /\/projects$/.test(path))
+    return "creating projects";
+  if (host === "dns.googleapis.com" && verb === "POST") return "changing DNS records";
+  // Cloud Run v2 creates with POST, updates with PATCH (v1 replaces with PUT).
+  if (host === "run.googleapis.com" && ["POST", "PATCH", "PUT"].includes(verb))
+    return "deploying to Cloud Run";
+  return `${verb} changes in ${host}`;
+}
+
 /** The card's Details block: exactly the request that goes out. */
 export function requestText(method: string, url: string, body: unknown): string {
   const head = `${method} ${url}`;
@@ -45,6 +105,9 @@ export async function confirmedSend(
 ): Promise<Result<Sent> | { cancelled: string }> {
   const confirm = ready.api.confirm;
   if (confirm === undefined) return { cancelled: NO_CONFIRM };
+  const allow = ready.api.features?.includes("confirm-allow")
+    ? allowFor(write.method, write.url)
+    : undefined;
   let yes: boolean;
   try {
     yes = await confirm({
@@ -52,7 +115,8 @@ export async function confirmedSend(
       summary: write.summary,
       ...(write.content === undefined ? {} : { content: write.content }),
       details: requestText(write.method, write.url, write.body),
-    });
+      ...(allow === undefined ? {} : { allow }),
+    } satisfies AllowableConfirmSpec);
   } catch (error) {
     // No answer from the card is no consent: nothing is sent, and the session is told why.
     const message = error instanceof Error ? error.message : String(error);

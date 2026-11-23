@@ -31,6 +31,7 @@ export function setup(
     defaultProject?: string | undefined;
     scratchpad?: string;
     confirm?: boolean | null;
+    features?: readonly string[];
   } = {},
 ) {
   const folder = temp();
@@ -45,6 +46,7 @@ export function setup(
     folder,
     ...(options.scratchpad === undefined ? {} : { scratchpad: options.scratchpad }),
     ...(options.confirm === undefined ? {} : { confirm: options.confirm }),
+    ...(options.features === undefined ? {} : { features: options.features }),
   });
   const sleeps: number[] = [];
   fake.api.tools?.register(

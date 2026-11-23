@@ -196,6 +196,8 @@ export function fakeApi(
      * default), false for Cancel; null leaves `api.confirm` out (an older prifly).
      */
     confirm?: boolean | null;
+    /** `api.features`; left out, the list of an older prifly without "confirm-allow". */
+    features?: readonly string[];
   } = {},
 ): FakeApi {
   let tools: ExtensionTool[] = [];
@@ -209,7 +211,13 @@ export function fakeApi(
   };
   const confirmAnswer = options.confirm === undefined ? true : options.confirm;
   const api: ExtensionApi = {
-    features: ["settings", "start-session", "session-lookup", "confirm", "status"],
+    features: options.features ?? [
+      "settings",
+      "start-session",
+      "session-lookup",
+      "confirm",
+      "status",
+    ],
     ...(options.settings === undefined ? {} : { settings: options.settings }),
     ...(options.connections === undefined ? {} : { connections: options.connections }),
     tools: {
